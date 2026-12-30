@@ -441,3 +441,41 @@ int bs_net_http_get(const char *host, const char *path, char *out_body, int max_
     out_body[total_rx] = '\0';
     return total_rx;
 }
+
+int bs_net_udp_send(uint32_t dst_ip, uint16_t src_port, uint16_t dst_port, const void *data, int len) {
+    uint8_t dst_mac[6];
+    uint32_t next_hop = ((dst_ip & 0xFFFFFF00u) == (cfg.local_ip & 0xFFFFFF00u))
+                        ? dst_ip : cfg.gateway_ip;
+    if (resolve_arp(next_hop, dst_mac) != 0) mem_cpy(dst_mac, cfg.gw_mac, 6);
+    send_udp(dst_mac, cfg.local_ip, dst_ip, src_port, dst_port, (const uint8_t *)data, len);
+    return len;
+}
+
+int bs_net_udp_recv(uint16_t listen_port, void *out_buf, int max_len, uint32_t *out_src_ip) {
+    if (!nic.recv_frame) return 0;
+    int n = nic.recv_frame(rx_pkt, sizeof(rx_pkt));
+    if (n >= 42 && rx_pkt[12] == 0x08 && rx_pkt[13] == 0x06) {
+        uint16_t op = (uint16_t)((rx_pkt[20] << 8) | rx_pkt[21]);
+        uint32_t tpa, spa;
+        mem_cpy(&spa, rx_pkt + 28, 4);
+        mem_cpy(&tpa, rx_pkt + 38, 4);
+        if (op == 1 && ntohl(tpa) == cfg.local_ip) send_arp_reply(rx_pkt + 22, ntohl(spa));
+        return 0;
+    }
+    if (n >= 42 && rx_pkt[12] == 0x08 && rx_pkt[13] == 0x00 && rx_pkt[23] == 17) {
+        uint16_t dport = (uint16_t)((rx_pkt[36] << 8) | rx_pkt[37]);
+        if (dport == listen_port) {
+            int udp_len = (rx_pkt[38] << 8) | rx_pkt[39];
+            int payload_len = udp_len - 8;
+            if (payload_len > max_len) payload_len = max_len;
+            if (payload_len > 0) mem_cpy(out_buf, rx_pkt + 42, payload_len);
+            if (out_src_ip) {
+                uint32_t s;
+                mem_cpy(&s, rx_pkt + 26, 4);
+                *out_src_ip = ntohl(s);
+            }
+            return payload_len;
+        }
+    }
+    return 0;
+}
