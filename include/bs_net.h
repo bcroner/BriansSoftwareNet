@@ -3,6 +3,10 @@
 
 #include <stdint.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 typedef struct {
     int  (*send_frame)(const void *frame, uint32_t len);
     int  (*recv_frame)(void *out_buf, uint32_t max_len);
@@ -26,5 +30,9 @@ int  bs_net_dhcp_discover(void);
 int  bs_net_dns_lookup(const char *hostname, uint32_t *out_ip);
 int  bs_net_http_get(const char *host, const char *path, char *out_body, int max_body);
 void bs_net_format_ip(uint32_t ip, char *buf);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif
