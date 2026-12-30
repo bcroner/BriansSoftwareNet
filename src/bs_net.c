@@ -453,7 +453,9 @@ int bs_net_udp_send(uint32_t dst_ip, uint16_t src_port, uint16_t dst_port, const
 
 int bs_net_udp_recv(uint16_t listen_port, void *out_buf, int max_len, uint32_t *out_src_ip) {
     if (!nic.recv_frame) return 0;
-    int n = nic.recv_frame(rx_pkt, sizeof(rx_pkt));
+    for (int burst = 0; burst < 16; burst++) {
+        int n = nic.recv_frame(rx_pkt, sizeof(rx_pkt));
+        if (n <= 0) return 0;
     if (n >= 42 && rx_pkt[12] == 0x08 && rx_pkt[13] == 0x06) {
         uint16_t op = (uint16_t)((rx_pkt[20] << 8) | rx_pkt[21]);
         uint32_t tpa, spa;
@@ -476,6 +478,7 @@ int bs_net_udp_recv(uint16_t listen_port, void *out_buf, int max_len, uint32_t *
             }
             return payload_len;
         }
+    }
     }
     return 0;
 }
