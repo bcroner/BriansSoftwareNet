@@ -75,10 +75,10 @@ static uint16_t last_used_idx = 0;
 static int shift_down = 0;
 
 /* US layout, indexed by Linux input key code. 0 = not a character key. */
-static const char keymap[58] =
+static const char keymap[] =
     "\0" "q" "1234567890-=" "\b" " " "qwertyuiop[]" "\r" "\0" "asdfghjkl;'`" "\0"
     "\\" "zxcvbnm,./" "\0" "*" "\0" " ";
-static const char keymap_shift[58] =
+static const char keymap_shift[] =
     "\0" "q" "!@#$%^&*()_+" "\b" " " "QWERTYUIOP{}" "\r" "\0" "ASDFGHJKL:\"~" "\0"
     "|" "ZXCVBNM<>?" "\0" "*" "\0" " ";
 
