@@ -76,7 +76,7 @@ void kmain(void) {
     fetch("small", "/10");
     fetch("large", "/300000");
     int many = 0;
-    for (int i = 0; i < 25; i++) many += bs_net_http_get("10.0.2.2:" HTTP_PORT, "/100", body, sizeof(body)) > 100;
+    for (int i = 0; i < 300; i++) many += bs_net_http_get("10.0.2.2:" HTTP_PORT, "/100", body, sizeof(body)) > 100;
     result("repeat", many);
     result("refused", bs_net_http_get("10.0.2.2:1", "/", body, sizeof(body)));
 

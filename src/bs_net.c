@@ -754,16 +754,28 @@ static int tcp_recv(const tcp_t *c) {
 }
 
 static int tcp_connect(tcp_t *c) {
-    uint32_t iss = next_id();
-    c->sport = (uint16_t)(49152u + (next_id() & 0x3FFFu));
-    c->rcv = 0;
-    c->snd = iss + 1;
+    /* Ports go in sequence from a random start: picking each at random soon
+     * repeats one the server still holds in TIME_WAIT. Every retry moves to the
+     * next port too, because some servers ignore a reused one completely. */
+    static uint32_t port;
+    if (!port) port = next_id() | 1u;
     for (int attempt = 0; attempt < 4; attempt++) {
         deadline_t d;
+        uint32_t iss = next_id();
+        c->sport = (uint16_t)(49152u + (port++ & 0x3FFFu));
+        c->rcv = 0;
+        c->snd = iss + 1;
         tcp_send(c, iss, TCP_SYN, 0, 0);
         deadline_set(&d, 1000u << attempt);
         while (!deadline_passed(&d)) {
-            if (!tcp_recv(c) || !(rx.flags & TCP_ACK) || rx.ack != c->snd) continue;
+            if (!tcp_recv(c) || !(rx.flags & TCP_ACK)) continue;
+            if (rx.ack != c->snd) {
+                /* The server remembers an older connection on this port. Reset
+                 * that one and try again at once. */
+                if (rx.flags & TCP_RST) continue;
+                tcp_send(c, rx.ack, TCP_RST, 0, 0);
+                break;
+            }
             if (rx.flags & TCP_RST) return BS_NET_ERR_CONNECT;
             if (!(rx.flags & TCP_SYN)) continue;
             c->rcv = rx.seq + 1;

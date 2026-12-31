@@ -24,7 +24,7 @@ static const uint8_t PEER_MAC[6] = {0x02, 0, 0, 0, 0, 1};
 static struct {
     int dhcp_off, dhcp_nak, dhcp_forged, dhcp_drop;
     int dns_off, dns_forged, dns_drop, dns_nxdomain, dns_garbage;
-    int syn_drop, req_drop, reorder, dup, corrupt, rst_connect, rst_body, no_fin, cut;
+    int syn_drop, port_dead, time_wait, req_drop, reorder, dup, corrupt, rst_connect, rst_body, no_fin, cut;
     int inject_udp, inject_arp;
     uint32_t lease, mask;
 } f;
@@ -41,6 +41,7 @@ static int qh, qt;
 /* ---- what the stack did ---- */
 static int n_arp_req, n_arp_reply, n_dhcp_renew, n_syn, n_bad_csum, n_rst, n_finack;
 static uint16_t last_sport, last_dns_id;
+static uint16_t last_syn_port;
 static uint32_t last_isn;
 static char last_req[2048];
 static int last_udp_len;
@@ -190,10 +191,17 @@ static void send_from(int off) {
 static void on_tcp(const uint8_t *s, int n) {
     int hdr = (s[12] >> 4) * 4, flags = s[13], dl = n - hdr;
     uint32_t seq = g32(s + 4), ack = g32(s + 8);
-    if (flags & 4) { n_rst++; return; }
+    if (flags & 4) { n_rst++; if (f.time_wait && seq == t.rcv) f.time_wait = 0; return; }
     if (flags & 2) {
         n_syn++;
         if (f.syn_drop > 0) { f.syn_drop--; return; }
+        if (f.port_dead && (last_syn_port == 0 || last_syn_port == g16(s))) { last_syn_port = g16(s); return; }
+        if (f.time_wait) { /* still remembers an old connection on this port */
+            memset(&t, 0, sizeof(t));
+            t.port = g16(s); t.dport = g16(s + 2); t.rcv = seq - 5000;
+            tcp_out(777, 0x10, 0, 0);
+            return;
+        }
         last_sport = g16(s); last_isn = seq;
         memset(&t, 0, sizeof(t));
         t.port = g16(s); t.dport = g16(s + 2); t.iss = 0xFFFFFE00u; /* wraps mid-body */
@@ -361,6 +369,9 @@ static void test_http_faults(void) {
     f.corrupt = 1;  CHECK(intact(get()));
     f.syn_drop = 2; CHECK(intact(get()));
     f.req_drop = 2; CHECK(intact(get()));
+    f.time_wait = 1; uint32_t t0 = now;
+    CHECK(intact(get()) && now - t0 < 500); /* recovers at once, not by timeout */
+    f.port_dead = 1; last_syn_port = 0; CHECK(intact(get())); f.port_dead = 0; /* port ignored */
     f.no_fin = 1;   CHECK(intact(get())); /* Content-Length alone ends it */
     make_page(8000, 0);
                     CHECK(get() == BS_NET_ERR_TIMEOUT); f.no_fin = 0;

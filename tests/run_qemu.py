@@ -123,7 +123,7 @@ def run(cc, opt, legacy, http_port):
         qemu.kill()
         qemu.wait()
     out = text()
-    want = ["RESULT dhcp=1", "RESULT lease=86400", "RESULT small=10", "RESULT large=300000", "RESULT repeat=25",
+    want = ["RESULT dhcp=1", "RESULT lease=86400", "RESULT small=10", "RESULT large=300000", "RESULT repeat=300",
             "RESULT refused=-2", "UDP ping", "RESULT udp_send=4", "KEY w\nKEY z\nKEY A\nKEY 5\nKEY q\nKEY  "]
     errors += [f"missing {w!r}" for w in want if w not in out]
     if "FAULT" in out:
