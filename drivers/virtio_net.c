@@ -1,3 +1,8 @@
+/* FP/SIMD may be trapped and the MMU off: no q registers, no unaligned access. */
+#if defined(__aarch64__) && defined(__GNUC__) && !defined(__clang__) && !__STDC_HOSTED__
+#pragma GCC target("general-regs-only", "strict-align")
+#endif
+
 #include "virtio_net.h"
 #include "uart.h"
 
@@ -60,7 +65,7 @@ struct virtq_used {
 
 typedef struct {
     struct virtq_desc  desc[QSIZE];
-    struct virtq_avail avail;
+    volatile struct virtq_avail avail;
     uint8_t pad[4096 - (sizeof(struct virtq_desc) * QSIZE + sizeof(struct virtq_avail))];
     volatile struct virtq_used used;
 } __attribute__((aligned(4096))) virtq_t;
@@ -83,8 +88,20 @@ static inline uint32_t mmio_r32(uintptr_t a) { return *(volatile uint32_t *)a; }
 static inline void     mmio_w32(uintptr_t a, uint32_t v) { *(volatile uint32_t *)a = v; }
 static inline uint8_t  mmio_r8(uintptr_t a)  { return *(volatile uint8_t *)a; }
 
-static void setup_queue(uint32_t idx, virtq_t *q) {
+static void copy_bytes(uint8_t *d, const uint8_t *s, uint32_t n) {
+    for (uint32_t i = 0; i < n; i++) {
+        d[i] = s[i];
+        __asm__ volatile(""); /* keep this a loop: there is no memcpy to call */
+    }
+}
+
+static int setup_queue(uint32_t idx, virtq_t *q) {
     mmio_w32(net_base + REG_QUEUE_SEL, idx);
+    if (mmio_r32(net_base + REG_QUEUE_NUM_MAX) < QSIZE) return -1;
+    q->avail.flags = 0;
+    q->avail.idx = 0;
+    q->used.flags = 0;
+    q->used.idx = 0;
     mmio_w32(net_base + REG_QUEUE_NUM, QSIZE);
     if (net_ver == 1) {
         mmio_w32(net_base + REG_QUEUE_ALIGN, 4096);
@@ -101,9 +118,12 @@ static void setup_queue(uint32_t idx, virtq_t *q) {
         mmio_w32(net_base + REG_QUEUE_DEV_HI,   (uint32_t)(u >> 32));
         mmio_w32(net_base + REG_QUEUE_READY, 1);
     }
+    return 0;
 }
 
 int virtio_net_init(void) {
+    net_base = 0;
+    rx_last_used = tx_last_used = tx_next_desc = 0;
     for (int i = 0; i < VIRTIO_MMIO_SLOTS; i++) {
         uintptr_t base = VIRTIO_MMIO_BASE + (uintptr_t)i * VIRTIO_MMIO_STRIDE;
         if (mmio_r32(base + REG_MAGIC) == 0x74726976u &&
@@ -149,8 +169,12 @@ int virtio_net_init(void) {
         net_hdr_len = 12; /* Modern VirtIO 1.0 header is 12 bytes */
     }
 
-    setup_queue(0, &rxq);
-    setup_queue(1, &txq);
+    if (setup_queue(0, &rxq) != 0 || setup_queue(1, &txq) != 0) {
+        uart_puts("[virtio-net] Queue setup failed\n");
+        mmio_w32(net_base + REG_STATUS, 128); /* FAILED */
+        net_base = 0;
+        return -1;
+    }
 
     for (uint16_t i = 0; i < QSIZE; i++) {
         rxq.desc[i].addr  = (uint64_t)(uintptr_t)&rx_bufs[i][0];
@@ -174,15 +198,22 @@ void virtio_net_get_mac(uint8_t mac[6]) {
 }
 
 int virtio_net_send(const void *frame, uint32_t len) {
-    if (!net_base || len + net_hdr_len > PKT_BUF_SIZE) return -1;
+    if (!net_base || len > PKT_BUF_SIZE - net_hdr_len) return -1;
+
+    /* After a timeout the device may still own every descriptor. */
+    __asm__ volatile("dsb sy" ::: "memory");
+    tx_last_used = txq.used.idx;
+    if ((uint16_t)(tx_next_desc - tx_last_used) >= QSIZE) return -1;
 
     uint16_t d_idx = tx_next_desc % QSIZE;
     tx_next_desc++;
 
     uint8_t *buf = &tx_bufs[d_idx][0];
-    for (uint32_t i = 0; i < net_hdr_len; i++) buf[i] = 0;
-    const uint8_t *src = (const uint8_t *)frame;
-    for (uint32_t i = 0; i < len; i++) buf[net_hdr_len + i] = src[i];
+    for (uint32_t i = 0; i < net_hdr_len; i++) {
+        buf[i] = 0;
+        __asm__ volatile("");
+    }
+    copy_bytes(buf + net_hdr_len, (const uint8_t *)frame, len);
 
     txq.desc[d_idx].addr  = (uint64_t)(uintptr_t)buf;
     txq.desc[d_idx].len   = net_hdr_len + len;
@@ -197,8 +228,7 @@ int virtio_net_send(const void *frame, uint32_t len) {
 
     for (volatile int spin = 0; spin < 2000000; spin++) {
         __asm__ volatile("dsb sy" ::: "memory");
-        if (txq.used.idx != tx_last_used) {
-            tx_last_used++;
+        if (txq.used.idx == tx_next_desc) {
             uint32_t isr = mmio_r32(net_base + REG_INT_STATUS);
             if (isr) mmio_w32(net_base + REG_INT_ACK, isr);
             return (int)len;
@@ -217,13 +247,17 @@ int virtio_net_recv(void *out_buf, uint32_t max_len) {
     uint32_t id     = rxq.used.ring[u_slot].id;
     uint32_t total  = rxq.used.ring[u_slot].len;
 
+    if (id >= QSIZE) { /* the device broke the protocol; drop the entry */
+        rx_last_used++;
+        return 0;
+    }
+    if (total > PKT_BUF_SIZE) total = PKT_BUF_SIZE;
+
     int copied = 0;
     if (total > net_hdr_len) {
         uint32_t payload_len = total - net_hdr_len;
         if (payload_len > max_len) payload_len = max_len;
-        uint8_t *dst = (uint8_t *)out_buf;
-        const uint8_t *src = &rx_bufs[id][net_hdr_len];
-        for (uint32_t i = 0; i < payload_len; i++) dst[i] = src[i];
+        copy_bytes((uint8_t *)out_buf, &rx_bufs[id][net_hdr_len], payload_len);
         copied = (int)payload_len;
     }
 

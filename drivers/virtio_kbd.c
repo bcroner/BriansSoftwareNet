@@ -1,3 +1,8 @@
+/* FP/SIMD may be trapped and the MMU off: no q registers, no unaligned access. */
+#if defined(__aarch64__) && defined(__GNUC__) && !defined(__clang__) && !__STDC_HOSTED__
+#pragma GCC target("general-regs-only", "strict-align")
+#endif
+
 #include "virtio_kbd.h"
 #include "uart.h"
 #include <stdint.h>
@@ -65,16 +70,30 @@ struct virtio_input_event {
 
 static uintptr_t kbd_base = 0;
 static uint16_t last_used_idx = 0;
+static int shift_down = 0;
+
+/* US layout, indexed by Linux input key code. 0 = not a character key. */
+static const char keymap[58] =
+    "\0" "q" "1234567890-=" "\b" " " "qwertyuiop[]" "\r" "\0" "asdfghjkl;'`" "\0"
+    "\\" "zxcvbnm,./" "\0" "*" "\0" " ";
+static const char keymap_shift[58] =
+    "\0" "q" "!@#$%^&*()_+" "\b" " " "QWERTYUIOP{}" "\r" "\0" "ASDFGHJKL:\"~" "\0"
+    "|" "ZXCVBNM<>?" "\0" "*" "\0" " ";
+
+#define KEY_LEFTSHIFT  42
+#define KEY_RIGHTSHIFT 54
+#define KEY_UP         103
+#define KEY_DOWN       108
 
 /* Legacy v1 contiguous queue layout (4096-aligned) + v2 compatible */
 static struct {
     struct virtq_desc  desc[QSIZE];
-    struct virtq_avail avail;
+    volatile struct virtq_avail avail;
     uint8_t pad[4096 - (sizeof(struct virtq_desc) * QSIZE + sizeof(struct virtq_avail))];
-    struct virtq_used  used;
+    volatile struct virtq_used used;
 } __attribute__((aligned(4096))) vq;
 
-static struct virtio_input_event events[QSIZE] __attribute__((aligned(16)));
+static volatile struct virtio_input_event events[QSIZE] __attribute__((aligned(16)));
 
 static inline uint32_t mmio_read32(uintptr_t addr) {
     return *(volatile uint32_t *)addr;
@@ -86,6 +105,9 @@ static inline void mmio_write32(uintptr_t addr, uint32_t val) {
 
 void virtio_kbd_init(void) {
     uint32_t ver = 0;
+    kbd_base = 0;
+    last_used_idx = 0;
+    shift_down = 0;
     for (int i = 0; i < VIRTIO_MMIO_SLOTS; i++) {
         uintptr_t base = VIRTIO_MMIO_BASE + (uintptr_t)i * VIRTIO_MMIO_STRIDE;
         if (mmio_read32(base + REG_MAGIC) == 0x74726976u &&
@@ -102,6 +124,9 @@ void virtio_kbd_init(void) {
 
     mmio_write32(kbd_base + REG_STATUS, 0);
     mmio_write32(kbd_base + REG_STATUS, 1 | 2); /* ACKNOWLEDGE | DRIVER */
+
+    vq.avail.idx = 0;
+    vq.used.idx = 0;
 
     if (ver == 1) {
         mmio_write32(kbd_base + REG_GUEST_PAGE_SIZE, 4096);
@@ -155,33 +180,49 @@ void virtio_kbd_init(void) {
     uart_puts("[virtio-kbd] Ready! Click QEMU window and press Space / Up / Down / W / S\n");
 }
 
-int virtio_kbd_poll_key(void) {
-    if (!kbd_base) return -1;
+/* Takes one event off the queue. Returns 0 if there was none. */
+static int next_event(uint16_t *type, uint16_t *code, uint32_t *val) {
     __asm__ volatile("dsb sy" ::: "memory");
-    if (last_used_idx == vq.used.idx) return -1;
+    if (last_used_idx == vq.used.idx) return 0;
 
-    uint16_t slot = last_used_idx % QSIZE;
-    uint32_t id   = vq.used.ring[slot].id;
-    uint16_t type = events[id].type;
-    uint16_t code = events[id].code;
-    uint32_t val  = events[id].value;
+    uint32_t id = vq.used.ring[last_used_idx % QSIZE].id;
+    last_used_idx++;
+    *type = 0;
+    if (id >= QSIZE) return 1;
+    *type = events[id].type;
+    *code = events[id].code;
+    *val  = events[id].value;
 
     vq.avail.ring[vq.avail.idx % QSIZE] = (uint16_t)id;
     __asm__ volatile("dsb sy" ::: "memory");
     vq.avail.idx++;
-    last_used_idx++;
     __asm__ volatile("dsb sy" ::: "memory");
     mmio_write32(kbd_base + REG_QUEUE_NOTIFY, 0);
 
     uint32_t isr = mmio_read32(kbd_base + REG_INT_STATUS);
     if (isr) mmio_write32(kbd_base + REG_INT_ACK, isr);
+    return 1;
+}
 
-    if (type == 1 && val == 1) {
-        if (code == 57 || code == 15) return ' ';  /* Space / Tab */
-        if (code == 17 || code == 103) return 'w'; /* W / Up Arrow */
-        if (code == 31 || code == 108) return 's'; /* S / Down Arrow */
-        if (code == 28) return '\r';               /* Enter */
-        if (code == 16 || code == 1) return 'q';   /* Q / Esc */
+int virtio_kbd_poll_key(void) {
+    uint16_t type = 0, code = 0;
+    uint32_t val = 0;
+    if (!kbd_base) return -1;
+
+    /* Skip releases, repeats and sync events rather than reporting "no key". */
+    while (next_event(&type, &code, &val)) {
+        if (type != 1) continue;
+        if (code == KEY_LEFTSHIFT || code == KEY_RIGHTSHIFT) {
+            shift_down = val != 0;
+            continue;
+        }
+        if (val != 1) continue;
+        if (code == KEY_UP) return 'w';
+        if (code == KEY_DOWN) return 's';
+        if (code < sizeof(keymap)) {
+            char c = shift_down ? keymap_shift[code] : keymap[code];
+            if (c) return c;
+        }
     }
     return -1;
 }
