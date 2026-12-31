@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* Copyright (C) 2026 Brian Edward Croner */
 /*
  * Host-side tests: bs_net.c runs unmodified against a simulated Ethernet segment
  * with an ARP responder, DHCP and DNS servers and a small TCP/HTTP peer whose

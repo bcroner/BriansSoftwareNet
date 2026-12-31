@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 Brian Edward Croner
 """Boot the drivers and stack on emulated AArch64 hardware and check the results.
 
 Needs qemu-system-aarch64 and aarch64-elf-gcc (Homebrew) or aarch64-linux-gnu-gcc (apt).

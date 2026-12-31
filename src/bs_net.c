@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* Copyright (C) 2026 Brian Edward Croner */
 /*
  * On bare metal this runs with the MMU off and often with FP/SIMD trapped, so a
  * compiler-generated q-register copy or a merged unaligned load is a fatal

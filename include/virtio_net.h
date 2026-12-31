@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* Copyright (C) 2026 Brian Edward Croner */
 #ifndef VIRTIO_NET_H
 #define VIRTIO_NET_H
 

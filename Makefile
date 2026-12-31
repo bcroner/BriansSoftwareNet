@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 Brian Edward Croner
 # The OS repos compile src/ and drivers/ directly; this only runs the tests.
 CFLAGS ?= -std=c11 -g -O1 -Wall -Wextra -Werror
 SAN    ?= -fsanitize=address,undefined -fno-sanitize-recover

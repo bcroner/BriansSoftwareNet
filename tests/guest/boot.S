@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* Copyright (C) 2026 Brian Edward Croner */
 /*
  * Deliberately hostile environment: FP/SIMD stays trapped (reset state) and
  * SCTLR_EL1.A faults every unaligned access, as Device memory does on hardware.

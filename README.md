@@ -69,3 +69,9 @@ make test-qemu   # boots the real drivers on emulated hardware, at -O0, -O2 and 
 - Port numbers, sequence numbers and DNS IDs vary but are not cryptographically random.
 - Four UDP datagrams are held while the stack is busy; more are dropped.
 - `virtio_net` and `virtio_kbd` assume memory is identity-mapped and cache-coherent with the device, as under QEMU.
+
+## License
+
+Copyright (C) 2026 Brian Edward Croner
+
+Licensed under the GNU Affero General Public License, version 3 or (at your option) any later version. See [LICENSE](LICENSE). It comes with no warranty.

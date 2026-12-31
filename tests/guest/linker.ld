@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* Copyright (C) 2026 Brian Edward Croner */
 ENTRY(_start)
 SECTIONS {
     . = 0x40080000;

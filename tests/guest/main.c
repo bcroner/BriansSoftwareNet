@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* Copyright (C) 2026 Brian Edward Croner */
 /* Bare-metal self-test. tests/run_qemu.py drives it and reads the UART. */
 #include "bs_net.h"
 #include "ramfb.h"

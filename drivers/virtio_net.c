@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* Copyright (C) 2026 Brian Edward Croner */
 /* FP/SIMD may be trapped and the MMU off: no q registers, no unaligned access. */
 #if defined(__aarch64__) && defined(__GNUC__) && !defined(__clang__) && !__STDC_HOSTED__
 #pragma GCC target("general-regs-only", "strict-align")
